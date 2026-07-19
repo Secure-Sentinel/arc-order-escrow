@@ -400,6 +400,23 @@ function decodeErr(e) {
   return (e && (e.shortMessage || e.message) || "Transaction failed").slice(0, 180);
 }
 
+
+async function retry(fn, attempts = 5, baseDelay = 250) {
+  let last;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      last = e;
+      console.warn("[retry]", i + 1, e);
+      await new Promise(r => setTimeout(r, baseDelay * Math.pow(2, i)));
+    }
+  }
+  throw last;
+}
+
+let refreshing = false;
+
 /* ------------------------------------------------------------ wallet */
 async function ensureChain() {
   try {
@@ -433,11 +450,13 @@ async function connect(silent) {
     if (!accounts || accounts.length === 0) return;
     await ensureChain();
     provider = new ethers.BrowserProvider(window.ethereum);
+    if (provider.ready) await provider.ready;
+    await retry(() => provider.getBlockNumber());
     signer = await provider.getSigner();
     me = (await signer.getAddress()).toLowerCase();
     escrow = new ethers.Contract(CONFIG.CONTRACT_ADDRESS, ESCROW_ABI, signer);
     
-    const usdcAddr = await escrow.token();
+    const usdcAddr = await retry(() => escrow.token());
     usdc = new ethers.Contract(usdcAddr, ERC20_ABI, signer);
 
     $("netVal").textContent = CONFIG.CHAIN_NAME;
@@ -455,9 +474,11 @@ async function connect(silent) {
 
 async function refresh() {
   if (!escrow) return;
+  if (refreshing) return;
+  refreshing = true;
 
   try {
-    const bal = await usdc.balanceOf(me);
+    const bal = await retry(() => usdc.balanceOf(me));
     $("balVal").textContent = fmtUSDC(bal);
   } catch (e) {
     console.error("[refresh] balanceOf failed", e);
@@ -465,10 +486,12 @@ async function refresh() {
   }
 
   try {
-    await loadOrders();
+    await retry(() => loadOrders());
   } catch (e) {
     console.error("[refresh] loadOrders failed", e);
     toast("Ledger load failed: " + (e?.message || decodeErr(e)), true);
+  } finally {
+    refreshing = false;
   }
 }
 
@@ -477,7 +500,7 @@ async function loadOrders() {
   console.log("[refresh] Running robust loadOrders via totalOrders scaling...");
   
   // Kırık fonksiyonlar yerine kontratın toplam sipariş sayacını okuyoruz
-  const total = await escrow.totalOrders();
+  const total = await retry(() => escrow.totalOrders());
   const totalNum = Number(total);
   
   const bIds = [];
@@ -523,7 +546,7 @@ async function renderList(elId, ids, role) {
   const sorted = Array.from(ids).map(Number).sort((a, b) => b - a);
   for (const id of sorted) {
     try {
-      const o = await escrow.getOrder(id);
+      const o = await retry(() => escrow.getOrder(id));
       rows.push(renderOrder(id, o, role, now));
     } catch (e) {
       console.error("[ledger] individual order failed to fetch", role, id, e);
