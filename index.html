@@ -316,8 +316,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.2/ethers.umd.min.js"></script>
 <script>
 /* =====================================================================
-   CONFIG — the only thing you need to edit.
-   Paste the OrderEscrow address you deployed from Remix:
+   CONFIG — Deployed OrderEscrow Address Integrated
    ===================================================================== */
 const CONFIG = {
   CONTRACT_ADDRESS: "0xE38eafBC30eFBE7C0b67341ce1ce8E4d2699434a",
@@ -334,8 +333,6 @@ const ESCROW_ABI = [
   "function markShipped(uint256 orderId)",
   "function cancelOrder(uint256 orderId)",
   "function getOrder(uint256 orderId) view returns (tuple(address buyer,address supplier,uint96 amount,uint64 createdAt,uint64 shipDeadline,uint64 earlyPayUntil,uint16 discountBps,uint8 status,string orderRef))",
-  "function ordersOfBuyer(address) view returns (uint256[])",
-  "function ordersOfSupplier(address) view returns (uint256[])",
   "function totalOrders() view returns (uint256)",
   "function token() view returns (address)",
   "error ZeroAddress()","error SelfDeal()","error ZeroAmount()","error AmountTooLarge()",
@@ -346,7 +343,7 @@ const ESCROW_ABI = [
 const ERC20_ABI = [
   "function approve(address spender,uint256 value) returns (bool)",
   "function allowance(address owner,address spender) view returns (uint256)",
-  "function balanceOf(address) view returns (uint256)",
+  "function balanceOf(address account) view returns (uint256)",
   "function decimals() view returns (uint8)"
 ];
 
@@ -439,6 +436,7 @@ async function connect(silent) {
     signer = await provider.getSigner();
     me = (await signer.getAddress()).toLowerCase();
     escrow = new ethers.Contract(CONFIG.CONTRACT_ADDRESS, ESCROW_ABI, signer);
+    
     const usdcAddr = await escrow.token();
     usdc = new ethers.Contract(usdcAddr, ERC20_ABI, signer);
 
@@ -451,27 +449,64 @@ async function connect(silent) {
     cl.href = CONFIG.EXPLORER + "/address/" + CONFIG.CONTRACT_ADDRESS;
     await refresh();
   } catch (e) {
-    toast(decodeErr(e), true);
+    if (!silent) toast(decodeErr(e), true);
   }
 }
 
 async function refresh() {
   if (!escrow) return;
+
   try {
     const bal = await usdc.balanceOf(me);
     $("balVal").textContent = fmtUSDC(bal);
+  } catch (e) {
+    console.error("[refresh] balanceOf failed", e);
+    $("balVal").textContent = "Error reading balance";
+  }
+
+  try {
     await loadOrders();
   } catch (e) {
-    toast("Could not read chain state: " + decodeErr(e), true);
+    console.error("[refresh] loadOrders failed", e);
+    toast("Ledger load failed: " + (e?.message || decodeErr(e)), true);
   }
 }
 
 /* ------------------------------------------------------------ ledger */
 async function loadOrders() {
-  const [bIds, sIds] = await Promise.all([
-    escrow.ordersOfBuyer(me),
-    escrow.ordersOfSupplier(me)
-  ]);
+  console.log("[refresh] Running robust loadOrders via totalOrders scaling...");
+  
+  // Kırık fonksiyonlar yerine kontratın toplam sipariş sayacını okuyoruz
+  const total = await escrow.totalOrders();
+  const totalNum = Number(total);
+  
+  const bIds = [];
+  const sIds = [];
+  const promises = [];
+
+  // Sipariş ID'leri 0 veya 1'den başlayabilir. Güvenlik amacıyla tüm aralığı paralel tarıyoruz.
+  for (let i = 0; i <= totalNum + 1; i++) {
+    promises.push(
+      escrow.getOrder(i)
+        .then(o => {
+          if (o && o.buyer && o.supplier) {
+            const buyerAddr = o.buyer.toLowerCase();
+            const supplierAddr = o.supplier.toLowerCase();
+            
+            // Kullanıcı adresine göre frontend üzerinde süzüyoruz
+            if (buyerAddr === me) bIds.push(i);
+            if (supplierAddr === me) sIds.push(i);
+          }
+        })
+        .catch(() => {
+          // Boş veya henüz oluşmamış ID'leri sessizce yoksay
+        })
+    );
+  }
+
+  await Promise.all(promises);
+
+  // Filtrelenmiş temiz ID dizilerini orijinal renderList'e yönlendiriyoruz
   await renderList("buyerList", bIds, "buyer");
   await renderList("supplierList", sIds, "supplier");
 }
@@ -487,8 +522,13 @@ async function renderList(elId, ids, role) {
   const rows = [];
   const sorted = Array.from(ids).map(Number).sort((a, b) => b - a);
   for (const id of sorted) {
-    const o = await escrow.getOrder(id);
-    rows.push(renderOrder(id, o, role, now));
+    try {
+      const o = await escrow.getOrder(id);
+      rows.push(renderOrder(id, o, role, now));
+    } catch (e) {
+      console.error("[ledger] individual order failed to fetch", role, id, e);
+      rows.push(`<div class="order"><b>Order #${id}</b><div class="meta">Failed to render: ${String(e.message||e)}</div></div>`);
+    }
   }
   box.innerHTML = rows.join("");
 }
@@ -630,8 +670,8 @@ $("disc").addEventListener("input", () => {
 });
 
 if (window.ethereum) {
-  window.ethereum.on && window.ethereum.on("accountsChanged", () => location.reload());
-  window.ethereum.on && window.ethereum.on("chainChanged", () => location.reload());
+  window.ethereum.on && window.ethereum.on("accountsChanged", async ()=>{console.log("[wallet] account changed"); await connect(true);});
+  window.ethereum.on && window.ethereum.on("chainChanged", async ()=>{console.log("[wallet] chain changed"); await connect(true);});
 } else {
   $("walletNote").classList.add("show");
 }
