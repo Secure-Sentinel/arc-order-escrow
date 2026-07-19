@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OrderEscrow — B2B purchase-order escrow on Arc</title>
+<meta name="description" content="Lock USDC against a purchase order. Supplier ships against secured funds; early confirmation captures a dynamic discount. Live on Arc Testnet.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper:  #EEECE6;   /* manila folder                */
+    --sheet:  #FBFAF6;   /* the document itself          */
+    --ink:    #1C2321;   /* form ink                     */
+    --faint:  #6B6F66;   /* secondary ink                */
+    --rule:   #C9C5B8;   /* printed form rules           */
+    --carbon: #2B4C9B;   /* carbonless-copy blue: action */
+    --seal:   #2E6B4F;   /* settled                      */
+    --stamp:  #A6392F;   /* reclaim / cancel             */
+    --hold:   #9A6B12;   /* funded / pending             */
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Archivo", system-ui, sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+    padding: 28px 20px 80px;
+  }
+  .mono { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+  a { color: var(--carbon); }
+
+  .wrap { max-width: 980px; margin: 0 auto; }
+
+  /* ---------------------------------------------------- letterhead */
+  header.letterhead {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    gap: 24px; flex-wrap: wrap;
+    border-bottom: 2px solid var(--ink);
+    padding-bottom: 18px; margin-bottom: 28px;
+  }
+  .brand h1 {
+    font-weight: 800; font-size: 30px; letter-spacing: .04em;
+    text-transform: uppercase;
+  }
+  .brand h1 .tm { color: var(--carbon); }
+  .brand p {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--faint); margin-top: 4px;
+  }
+  .docmeta {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 12px; text-align: right; min-width: 230px;
+  }
+  .docmeta .row { display: flex; justify-content: space-between; gap: 14px; padding: 1px 0; }
+  .docmeta .k { color: var(--faint); letter-spacing: .06em; }
+  .docmeta .v { font-weight: 600; }
+  .docmeta button {
+    margin-top: 8px; width: 100%;
+    background: var(--carbon); color: #fff; border: none;
+    font-family: "Archivo", sans-serif; font-weight: 600; font-size: 13.5px;
+    letter-spacing: .05em; text-transform: uppercase;
+    padding: 9px 14px; cursor: pointer; border-radius: 2px;
+  }
+  .docmeta button:hover { filter: brightness(1.08); }
+  .docmeta button:focus-visible, .btn:focus-visible, input:focus-visible {
+    outline: 2px solid var(--carbon); outline-offset: 2px;
+  }
+
+  /* ---------------------------------------------------- notices */
+  .note {
+    background: #FFF6D9; border: 1px solid #D9C46B;
+    font-family: "IBM Plex Mono", monospace; font-size: 12.5px;
+    padding: 10px 14px; margin-bottom: 22px; border-radius: 2px;
+    display: none;
+  }
+  .note.show { display: block; }
+
+  /* ---------------------------------------------------- sheets (cards) */
+  .sheet {
+    background: var(--sheet);
+    border: 1px solid var(--rule);
+    border-radius: 2px;
+    box-shadow: 2px 2px 0 rgba(28,35,33,.08);
+    padding: 22px 22px 24px;
+    margin-bottom: 30px;
+  }
+  .sheet > .sheet-title {
+    font-weight: 800; font-size: 13px; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--ink);
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: 10px; margin-bottom: 18px;
+    display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+  }
+  .sheet > .sheet-title small {
+    font-family: "IBM Plex Mono", monospace; font-weight: 400;
+    font-size: 11px; letter-spacing: .04em; color: var(--faint);
+    text-transform: none;
+  }
+
+  /* ---------------------------------------------------- form as paper form */
+  form#po { display: grid; grid-template-columns: repeat(6, 1fr); gap: 18px 20px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .f-supplier { grid-column: span 4; }
+  .f-amount   { grid-column: span 2; }
+  .f-ref      { grid-column: span 2; }
+  .f-ship     { grid-column: span 2; }
+  .f-early    { grid-column: span 2; }
+  .f-disc     { grid-column: span 2; }
+  .f-submit   { grid-column: span 4; align-self: end; }
+  label {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--faint);
+  }
+  input {
+    font-family: "IBM Plex Mono", monospace; font-size: 14px;
+    color: var(--ink);
+    background: transparent;
+    border: none; border-bottom: 1.5px solid var(--ink);
+    padding: 6px 2px; border-radius: 0;
+  }
+  input::placeholder { color: #B4B1A6; }
+  input:disabled { border-bottom-color: var(--rule); color: var(--faint); }
+  .btn {
+    background: var(--carbon); color: #fff; border: none; border-radius: 2px;
+    font-family: "Archivo", sans-serif; font-weight: 600; font-size: 14px;
+    letter-spacing: .05em; text-transform: uppercase;
+    padding: 12px 18px; cursor: pointer; width: 100%;
+  }
+  .btn:hover { filter: brightness(1.08); }
+  .btn:disabled { background: var(--rule); color: var(--faint); cursor: not-allowed; }
+  .formnote {
+    grid-column: span 6;
+    font-size: 13px; color: var(--faint);
+  }
+
+  /* ---------------------------------------------------- ledger */
+  .ledger-empty {
+    font-family: "IBM Plex Mono", monospace; font-size: 13px;
+    color: var(--faint); padding: 10px 0;
+  }
+  .order {
+    border: 1px solid var(--rule); border-radius: 2px;
+    padding: 14px 16px; margin-bottom: 12px;
+    display: grid; grid-template-columns: 1fr auto; gap: 8px 16px;
+    background: #FDFCF9;
+  }
+  .order .line1 {
+    display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
+  }
+  .order .oid {
+    font-family: "IBM Plex Mono", monospace; font-weight: 600; font-size: 13px;
+  }
+  .order .oref { font-weight: 600; font-size: 15px; }
+  .order .amt  {
+    font-family: "IBM Plex Mono", monospace; font-weight: 600; font-size: 15px;
+  }
+  .order .meta {
+    grid-column: 1 / -1;
+    font-family: "IBM Plex Mono", monospace; font-size: 12px; color: var(--faint);
+    display: flex; gap: 18px; flex-wrap: wrap;
+  }
+  .order .meta b { color: var(--ink); font-weight: 600; }
+  .ticket {
+    display: inline-block;
+    border: 1px dashed var(--carbon); color: var(--carbon);
+    font-size: 11px; padding: 1px 7px; border-radius: 2px;
+  }
+  .ticket.closed { border-color: var(--faint); color: var(--faint); }
+  .actions { grid-column: 1 / -1; display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+  .actions .btn { width: auto; padding: 8px 14px; font-size: 12.5px; }
+  .btn.ghost { background: transparent; color: var(--carbon); border: 1.5px solid var(--carbon); }
+  .btn.ghost:hover { background: rgba(43,76,155,.07); filter: none; }
+  .btn.danger { background: transparent; color: var(--stamp); border: 1.5px solid var(--stamp); }
+  .btn.danger:hover { background: rgba(166,57,47,.07); }
+
+  /* signature element: the rubber stamp */
+  .stamp {
+    justify-self: end; align-self: start;
+    font-family: "IBM Plex Mono", monospace; font-weight: 600;
+    font-size: 12px; letter-spacing: .16em;
+    padding: 3px 10px;
+    border: 2px solid currentColor; border-radius: 2px;
+    box-shadow: inset 0 0 0 1.5px var(--sheet), inset 0 0 0 2.5px currentColor;
+    transform: rotate(-3deg);
+    opacity: .92;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .stamp.fresh { animation: thunk .28s cubic-bezier(.2,1.6,.4,1) both; }
+    @keyframes thunk {
+      from { transform: rotate(-3deg) scale(1.7); opacity: 0; }
+      to   { transform: rotate(-3deg) scale(1);   opacity: .92; }
+    }
+  }
+  .s-funded    { color: var(--hold); }
+  .s-shipped   { color: var(--carbon); }
+  .s-settled   { color: var(--seal); }
+  .s-reclaimed { color: var(--stamp); }
+  .s-cancelled { color: var(--faint); }
+
+  /* ---------------------------------------------------- toasts */
+  #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 50; max-width: min(420px, 90vw); }
+  .toast {
+    background: var(--ink); color: var(--sheet);
+    font-family: "IBM Plex Mono", monospace; font-size: 12.5px;
+    padding: 10px 14px; border-radius: 2px;
+    box-shadow: 2px 2px 0 rgba(28,35,33,.25);
+  }
+  .toast a { color: #9FC1FF; }
+  .toast.err { background: var(--stamp); }
+
+  footer {
+    font-family: "IBM Plex Mono", monospace; font-size: 11.5px;
+    color: var(--faint); margin-top: 8px;
+    display: flex; gap: 16px; flex-wrap: wrap;
+  }
+
+  @media (max-width: 700px) {
+    form#po { grid-template-columns: repeat(2, 1fr); }
+    .f-supplier, .f-amount, .f-ref, .f-ship, .f-early, .f-disc, .f-submit, .formnote { grid-column: span 2; }
+    .docmeta { text-align: left; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="letterhead">
+    <div class="brand">
+      <h1>Order<span class="tm">Escrow</span></h1>
+      <p>B2B purchase-order escrow · dynamic discounting · Arc Testnet</p>
+    </div>
+    <div class="docmeta">
+      <div class="row"><span class="k">NETWORK</span><span class="v" id="netVal">—</span></div>
+      <div class="row"><span class="k">WALLET</span><span class="v" id="walletVal">not connected</span></div>
+      <div class="row"><span class="k">USDC BALANCE</span><span class="v" id="balVal">—</span></div>
+      <button id="connectBtn">Connect wallet</button>
+    </div>
+  </header>
+
+  <div class="note" id="cfgNote">
+    Contract address is not set. Open <b>index.html</b> and paste your deployed
+    OrderEscrow address into <b>0xE38eafBC30eFBE7C0b67341ce1ce8E4d2699434a</b> near the top of the script.
+  </div>
+  <div class="note" id="walletNote">
+    No wallet detected. Install <a href="https://metamask.io" target="_blank" rel="noopener">MetaMask</a>
+    (or any EVM wallet) to use this app.
+  </div>
+
+  <section class="sheet">
+    <div class="sheet-title">New purchase order
+      <small>funds lock on-chain now — your supplier ships against secured USDC</small>
+    </div>
+    <form id="po">
+      <div class="field f-supplier">
+        <label for="supplier">Supplier (wallet address)</label>
+        <input id="supplier" placeholder="0x…" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="field f-amount">
+        <label for="amount">Amount (USDC)</label>
+        <input id="amount" type="number" min="0" step="0.01" placeholder="1250.00">
+      </div>
+      <div class="field f-ref">
+        <label for="oref">Order reference</label>
+        <input id="oref" placeholder="SIP-2026-0142" maxlength="64">
+      </div>
+      <div class="field f-ship">
+        <label for="shipBy">Ship deadline</label>
+        <input id="shipBy" type="datetime-local">
+      </div>
+      <div class="field f-disc">
+        <label for="disc">Early-pay discount (%)</label>
+        <input id="disc" type="number" min="0" max="20" step="0.25" placeholder="0">
+      </div>
+      <div class="field f-early">
+        <label for="earlyBy">Early-pay window closes</label>
+        <input id="earlyBy" type="datetime-local" disabled>
+      </div>
+      <div class="field f-submit">
+        <button class="btn" id="createBtn" type="submit">Approve &amp; create order</button>
+      </div>
+      <div class="formnote">
+        Confirming delivery before the window closes pays the supplier early at
+        <b>amount − discount</b>; the discount returns to you. Two wallet
+        confirmations: USDC approval, then the order itself.
+      </div>
+    </form>
+  </section>
+
+  <section class="sheet">
+    <div class="sheet-title">Ledger — you as buyer
+      <small><a href="#" id="refreshLink">refresh</a></small>
+    </div>
+    <div id="buyerList"><div class="ledger-empty">Connect a wallet to open the ledger.</div></div>
+  </section>
+
+  <section class="sheet">
+    <div class="sheet-title">Ledger — you as supplier</div>
+    <div id="supplierList"><div class="ledger-empty">Connect a wallet to open the ledger.</div></div>
+  </section>
+
+  <footer>
+    <span>Contract: <a id="contractLink" class="mono" href="#" target="_blank" rel="noopener">—</a></span>
+    <span>Chain 5042002 · gas &amp; settlement in USDC</span>
+    <span><a href="https://github.com/Secure-Sentinel/arc-order-escrow" target="_blank" rel="noopener">Source on GitHub</a></span>
+  </footer>
+
+</div>
+<div id="toasts"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.2/ethers.umd.min.js"></script>
+<script>
+/* =====================================================================
+   CONFIG — the only thing you need to edit.
+   Paste the OrderEscrow address you deployed from Remix:
+   ===================================================================== */
+const CONFIG = {
+  CONTRACT_ADDRESS: "0xE38eafBC30eFBE7C0b67341ce1ce8E4d2699434a",
+  CHAIN_ID_HEX: "0x4cef52",            // 5042002
+  CHAIN_NAME: "Arc Testnet",
+  RPC_URL: "https://rpc.testnet.arc.network",
+  EXPLORER: "https://testnet.arcscan.app"
+};
+
+const ESCROW_ABI = [
+  "function createOrder(address supplier,uint256 amount,uint64 shipDeadline,uint64 earlyPayUntil,uint16 discountBps,string orderRef) returns (uint256)",
+  "function confirmAndRelease(uint256 orderId)",
+  "function reclaimExpired(uint256 orderId)",
+  "function markShipped(uint256 orderId)",
+  "function cancelOrder(uint256 orderId)",
+  "function getOrder(uint256 orderId) view returns (tuple(address buyer,address supplier,uint96 amount,uint64 createdAt,uint64 shipDeadline,uint64 earlyPayUntil,uint16 discountBps,uint8 status,string orderRef))",
+  "function ordersOfBuyer(address) view returns (uint256[])",
+  "function ordersOfSupplier(address) view returns (uint256[])",
+  "function totalOrders() view returns (uint256)",
+  "function token() view returns (address)",
+  "error ZeroAddress()","error SelfDeal()","error ZeroAmount()","error AmountTooLarge()",
+  "error DeadlineInPast()","error DiscountTooHigh()","error EarlyPayWindowInPast()",
+  "error NotBuyer()","error NotSupplier()","error WrongStatus()",
+  "error DeadlineNotReached()","error TransferFailed()","error Reentrancy()"
+];
+const ERC20_ABI = [
+  "function approve(address spender,uint256 value) returns (bool)",
+  "function allowance(address owner,address spender) view returns (uint256)",
+  "function balanceOf(address) view returns (uint256)",
+  "function decimals() view returns (uint8)"
+];
+
+const STATUS = [
+  { key: "FUNDED",    cls: "s-funded"    },
+  { key: "SHIPPED",   cls: "s-shipped"   },
+  { key: "SETTLED",   cls: "s-settled"   },
+  { key: "RECLAIMED", cls: "s-reclaimed" },
+  { key: "CANCELLED", cls: "s-cancelled" }
+];
+
+const $ = (id) => document.getElementById(id);
+let provider, signer, me, escrow, usdc;
+
+/* ------------------------------------------------------------- utils */
+const short = (a) => a.slice(0, 6) + "…" + a.slice(-4);
+const fmtUSDC = (v) =>
+  Number(ethers.formatUnits(v, 6)).toLocaleString("en-US", {
+    minimumFractionDigits: 2, maximumFractionDigits: 2
+  }) + " USDC";
+const fmtTime = (sec) =>
+  new Date(Number(sec) * 1000).toLocaleString("en-GB", {
+    day: "2-digit", month: "short", year: "numeric",
+    hour: "2-digit", minute: "2-digit"
+  });
+const addrLink = (a) =>
+  '<a href="' + CONFIG.EXPLORER + "/address/" + a + '" target="_blank" rel="noopener">' + short(a) + "</a>";
+
+function toast(msg, isErr, txHash) {
+  const el = document.createElement("div");
+  el.className = "toast" + (isErr ? " err" : "");
+  el.innerHTML = msg + (txHash
+    ? ' · <a href="' + CONFIG.EXPLORER + "/tx/" + txHash + '" target="_blank" rel="noopener">View on ArcScan</a>'
+    : "");
+  $("toasts").appendChild(el);
+  setTimeout(() => el.remove(), isErr ? 9000 : 6000);
+}
+
+function decodeErr(e) {
+  if (e && e.code === "ACTION_REJECTED") return "Request rejected in wallet.";
+  const name = e && e.revert && e.revert.name;
+  const known = {
+    NotBuyer: "Only the buyer of this order can do that.",
+    NotSupplier: "Only the supplier of this order can do that.",
+    WrongStatus: "Order is not in the right state for that action.",
+    DeadlineNotReached: "Ship deadline has not passed yet — funds stay locked.",
+    DeadlineInPast: "Ship deadline must be in the future.",
+    EarlyPayWindowInPast: "Early-pay window must close in the future.",
+    DiscountTooHigh: "Discount is capped at 20%.",
+    SelfDeal: "Supplier cannot be your own address.",
+    TransferFailed: "USDC transfer failed — check balance and allowance."
+  };
+  if (name && known[name]) return known[name];
+  return (e && (e.shortMessage || e.message) || "Transaction failed").slice(0, 180);
+}
+
+/* ------------------------------------------------------------ wallet */
+async function ensureChain() {
+  try {
+    await window.ethereum.request({
+      method: "wallet_switchEthereumChain",
+      params: [{ chainId: CONFIG.CHAIN_ID_HEX }]
+    });
+  } catch (e) {
+    if (e && (e.code === 4902 || (e.data && e.data.originalError && e.data.originalError.code === 4902))) {
+      await window.ethereum.request({
+        method: "wallet_addEthereumChain",
+        params: [{
+          chainId: CONFIG.CHAIN_ID_HEX,
+          chainName: CONFIG.CHAIN_NAME,
+          nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 },
+          rpcUrls: [CONFIG.RPC_URL],
+          blockExplorerUrls: [CONFIG.EXPLORER]
+        }]
+      });
+    } else { throw e; }
+  }
+}
+
+async function connect(silent) {
+  if (!window.ethereum) { $("walletNote").classList.add("show"); return; }
+  if (!ethers.isAddress(CONFIG.CONTRACT_ADDRESS)) { $("cfgNote").classList.add("show"); return; }
+  try {
+    const accounts = await window.ethereum.request({
+      method: silent ? "eth_accounts" : "eth_requestAccounts"
+    });
+    if (!accounts || accounts.length === 0) return;
+    await ensureChain();
+    provider = new ethers.BrowserProvider(window.ethereum);
+    signer = await provider.getSigner();
+    me = (await signer.getAddress()).toLowerCase();
+    escrow = new ethers.Contract(CONFIG.CONTRACT_ADDRESS, ESCROW_ABI, signer);
+    const usdcAddr = await escrow.token();
+    usdc = new ethers.Contract(usdcAddr, ERC20_ABI, signer);
+
+    $("netVal").textContent = CONFIG.CHAIN_NAME;
+    $("walletVal").textContent = short(me);
+    $("connectBtn").textContent = "Connected";
+    $("connectBtn").disabled = true;
+    const cl = $("contractLink");
+    cl.textContent = short(CONFIG.CONTRACT_ADDRESS);
+    cl.href = CONFIG.EXPLORER + "/address/" + CONFIG.CONTRACT_ADDRESS;
+    await refresh();
+  } catch (e) {
+    toast(decodeErr(e), true);
+  }
+}
+
+async function refresh() {
+  if (!escrow) return;
+  try {
+    const bal = await usdc.balanceOf(me);
+    $("balVal").textContent = fmtUSDC(bal);
+    await loadOrders();
+  } catch (e) {
+    toast("Could not read chain state: " + decodeErr(e), true);
+  }
+}
+
+/* ------------------------------------------------------------ ledger */
+async function loadOrders() {
+  const [bIds, sIds] = await Promise.all([
+    escrow.ordersOfBuyer(me),
+    escrow.ordersOfSupplier(me)
+  ]);
+  await renderList("buyerList", bIds, "buyer");
+  await renderList("supplierList", sIds, "supplier");
+}
+
+async function renderList(elId, ids, role) {
+  const box = $(elId);
+  if (!ids || ids.length === 0) {
+    box.innerHTML = '<div class="ledger-empty">No purchase orders yet.' +
+      (role === "buyer" ? " Fund your first order above to open the ledger." : "") + "</div>";
+    return;
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const rows = [];
+  const sorted = Array.from(ids).map(Number).sort((a, b) => b - a);
+  for (const id of sorted) {
+    const o = await escrow.getOrder(id);
+    rows.push(renderOrder(id, o, role, now));
+  }
+  box.innerHTML = rows.join("");
+}
+
+function renderOrder(id, o, role, now) {
+  const st = STATUS[Number(o.status)];
+  const counterparty = role === "buyer"
+    ? "supplier <b>" + addrLink(o.supplier) + "</b>"
+    : "buyer <b>" + addrLink(o.buyer) + "</b>";
+  const hasDisc = Number(o.discountBps) > 0;
+  const windowOpen = hasDisc && now <= Number(o.earlyPayUntil);
+  const discPct = (Number(o.discountBps) / 100).toFixed(2).replace(/\.00$/, "");
+
+  let meta =
+    '<span>' + counterparty + "</span>" +
+    "<span>ship by <b>" + fmtTime(o.shipDeadline) + "</b></span>";
+  if (hasDisc) {
+    meta += '<span class="ticket' + (windowOpen ? "" : " closed") + '">EARLY-PAY −' +
+      discPct + "% until " + fmtTime(o.earlyPayUntil) + (windowOpen ? "" : " · closed") + "</span>";
+  }
+
+  let actions = "";
+  const stKey = st.key;
+  if (role === "buyer" && (stKey === "FUNDED" || stKey === "SHIPPED")) {
+    const hint = windowOpen
+      ? "Confirm delivery — release " + (100 - Number(o.discountBps) / 100) + "%, " + discPct + "% back to you"
+      : "Confirm delivery &amp; release";
+    actions += '<button class="btn" data-act="release" data-id="' + id + '">' + hint + "</button>";
+    if (stKey === "FUNDED" && now > Number(o.shipDeadline)) {
+      actions += '<button class="btn danger" data-act="reclaim" data-id="' + id + '">Reclaim funds</button>';
+    }
+  }
+  if (role === "supplier" && stKey === "FUNDED") {
+    actions += '<button class="btn ghost" data-act="ship" data-id="' + id + '">Mark shipped</button>';
+    actions += '<button class="btn danger" data-act="cancel" data-id="' + id + '">Cancel order</button>';
+  }
+
+  return (
+    '<div class="order">' +
+      '<div class="line1">' +
+        '<span class="oid">PO #' + String(id).padStart(4, "0") + "</span>" +
+        '<span class="oref">' + escapeHtml(o.orderRef || "—") + "</span>" +
+        '<span class="amt">' + fmtUSDC(o.amount) + "</span>" +
+      "</div>" +
+      '<span class="stamp ' + st.cls + '">' + stKey + "</span>" +
+      '<div class="meta">' + meta + "</div>" +
+      (actions ? '<div class="actions">' + actions + "</div>" : "") +
+    "</div>"
+  );
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+}
+
+/* ------------------------------------------------------------ actions */
+async function doTx(label, fn) {
+  try {
+    toast(label + "…");
+    const tx = await fn();
+    toast(label + " — waiting for confirmation", false, tx.hash);
+    await tx.wait();
+    toast(label + " — confirmed", false, tx.hash);
+    await refresh();
+  } catch (e) {
+    toast(decodeErr(e), true);
+  }
+}
+
+async function createOrder(ev) {
+  ev.preventDefault();
+  if (!escrow) { toast("Connect a wallet first.", true); return; }
+  const supplier = $("supplier").value.trim();
+  const amountStr = $("amount").value.trim();
+  const ref = $("oref").value.trim();
+  const shipStr = $("shipBy").value;
+  const discStr = $("disc").value.trim();
+  const earlyStr = $("earlyBy").value;
+
+  if (!ethers.isAddress(supplier)) { toast("Supplier must be a valid wallet address.", true); return; }
+  if (supplier.toLowerCase() === me) { toast("Supplier cannot be your own address.", true); return; }
+  if (!amountStr || Number(amountStr) <= 0) { toast("Amount must be greater than zero.", true); return; }
+  if (!shipStr) { toast("Set a ship deadline.", true); return; }
+
+  const amount = ethers.parseUnits(amountStr, 6);
+  const shipDeadline = BigInt(Math.floor(new Date(shipStr).getTime() / 1000));
+  const nowSec = BigInt(Math.floor(Date.now() / 1000));
+  if (shipDeadline <= nowSec) { toast("Ship deadline must be in the future.", true); return; }
+
+  const discountBps = Math.round(Number(discStr || "0") * 100);
+  let earlyPayUntil = 0n;
+  if (discountBps > 0) {
+    if (!earlyStr) { toast("Set when the early-pay window closes.", true); return; }
+    earlyPayUntil = BigInt(Math.floor(new Date(earlyStr).getTime() / 1000));
+    if (earlyPayUntil <= nowSec) { toast("Early-pay window must close in the future.", true); return; }
+  }
+
+  const btn = $("createBtn");
+  btn.disabled = true;
+  try {
+    const allowance = await usdc.allowance(me, CONFIG.CONTRACT_ADDRESS);
+    if (allowance < amount) {
+      await doTx("1/2 Approving " + fmtUSDC(amount),
+        () => usdc.approve(CONFIG.CONTRACT_ADDRESS, amount));
+    }
+    await doTx("2/2 Creating order",
+      () => escrow.createOrder(supplier, amount, shipDeadline, earlyPayUntil, discountBps, ref));
+    ev.target.reset();
+    $("earlyBy").disabled = true;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-act]");
+  if (!b) return;
+  const id = BigInt(b.dataset.id);
+  const map = {
+    release: ["Releasing funds", () => escrow.confirmAndRelease(id)],
+    reclaim: ["Reclaiming funds", () => escrow.reclaimExpired(id)],
+    ship:    ["Marking shipped", () => escrow.markShipped(id)],
+    cancel:  ["Cancelling order", () => escrow.cancelOrder(id)]
+  };
+  const entry = map[b.dataset.act];
+  if (entry) doTx(entry[0], entry[1]);
+});
+
+/* ------------------------------------------------------------ wiring */
+$("connectBtn").addEventListener("click", () => connect(false));
+$("po").addEventListener("submit", createOrder);
+$("refreshLink").addEventListener("click", (e) => { e.preventDefault(); refresh(); });
+$("disc").addEventListener("input", () => {
+  const on = Number($("disc").value || "0") > 0;
+  $("earlyBy").disabled = !on;
+  if (!on) $("earlyBy").value = "";
+});
+
+if (window.ethereum) {
+  window.ethereum.on && window.ethereum.on("accountsChanged", () => location.reload());
+  window.ethereum.on && window.ethereum.on("chainChanged", () => location.reload());
+} else {
+  $("walletNote").classList.add("show");
+}
+if (!ethers.isAddress(CONFIG.CONTRACT_ADDRESS)) $("cfgNote").classList.add("show");
+connect(true);
+</script>
+</body>
+</html>
